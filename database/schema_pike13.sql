@@ -17,7 +17,6 @@ CREATE TABLE IF NOT EXISTS clients (
     pike13_id INT PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     email VARCHAR(255),
-    phone VARCHAR(20),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_name (name),
@@ -112,7 +111,6 @@ SELECT
     c.pike13_id,
     c.name,
     c.email,
-    c.phone,
     fe.created_at as registered_at
 FROM clients c
 JOIN face_encodings fe ON c.pike13_id = fe.pike13_id

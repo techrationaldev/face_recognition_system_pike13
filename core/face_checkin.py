@@ -889,72 +889,12 @@ class FaceCheckin:
         
         # Create visit record
         try:
-            # 1. Check enrollment eligibility first (Pike13 API)
+            # Skip eligibility checks for face recognition check-in
+            # Just create the check-in/visit record directly
             pike13_visit_id = None
-            pike13_eligible = False
-            eligibility_message = ""
+            print(f"✓ Face recognized - proceeding with check-in for {student_name}")
             
-            if self.pike13_client:
-                try:
-                    print(f"🔍 Checking enrollment eligibility for {student_name} (ID: {student_id}) at event {self.selected_event_id}")
-                    eligibility = self.pike13_client.check_enrollment_eligibility(
-                        event_occurrence_id=int(self.selected_event_id),
-                        person_id=int(student_id)
-                    )
-                    
-                    if eligibility:
-                        can_enroll = eligibility.get('can_enroll', False)
-                        restrictions = eligibility.get('restrictions', [])
-                        warnings = eligibility.get('warnings', [])
-                        
-                        print(f"📋 Eligibility result: can_enroll={can_enroll}")
-                        if restrictions:
-                            print(f"  ⚠ Restrictions: {restrictions}")
-                        if warnings:
-                            print(f"  ⚠ Warnings: {warnings}")
-                        
-                        # Check for specific restrictions
-                        if not can_enroll:
-                            # Handle common restriction scenarios
-                            if any('cancelled' in str(r).lower() for r in restrictions):
-                                eligibility_message = "⛔ This event has been cancelled"
-                                print(f"❌ Cannot check in: Event is cancelled")
-                            elif any('full' in str(r).lower() or 'capacity' in str(r).lower() for r in restrictions):
-                                eligibility_message = "⛔ Event is at full capacity"
-                                print(f"❌ Cannot check in: Event is full")
-                            elif any('enrollment' in str(r).lower() for r in restrictions):
-                                eligibility_message = "⛔ Client is not enrolled in this event"
-                                print(f"❌ Cannot check in: Not enrolled")
-                            else:
-                                eligibility_message = f"⛔ Check-in not allowed: {', '.join(map(str, restrictions))}"
-                                print(f"❌ Cannot check in: {restrictions}")
-                            
-                            # Show error and exit
-                            self.status_label.config(
-                                text=eligibility_message,
-                                fg='#e74c3c'
-                            )
-                            messagebox.showerror(
-                                "Check-in Not Allowed",
-                                f"{eligibility_message}\n\nStudent: {student_name}\nEvent: {self.selected_event}"
-                            )
-                            self.window.after(3000, self.enable_recognition)
-                            return
-                        else:
-                            pike13_eligible = True
-                            if warnings:
-                                eligibility_message = f"⚠ Warnings: {', '.join(map(str, warnings))}"
-                                print(f"⚠ Proceeding with warnings: {warnings}")
-                    else:
-                        print(f"⚠ Eligibility check returned no data")
-                        eligibility_message = "⚠ Could not verify eligibility"
-                        
-                except Exception as eligibility_error:
-                    print(f"⚠ Eligibility check failed: {eligibility_error}")
-                    eligibility_message = "⚠ Could not verify eligibility with Pike13"
-                    # Continue with local check-in even if eligibility check fails
-            
-            # 2. Create local check-in record
+            # 1. Create local check-in record
             visit = self.db.create_visit(
                 student_id,
                 student_name,
@@ -965,49 +905,42 @@ class FaceCheckin:
             if visit:
                 visit_id_local = visit.get('visit_id')
                 
-                # 3. Create Pike13 visit via API (only if eligible)
-                if self.pike13_client and pike13_eligible:
+                # 2. Create Pike13 visit via API
+                if self.pike13_client:
                     try:
-                        print(f"🔄 Creating Pike13 visit for {student_name} (ID: {student_id}) at event {self.selected_event_id}")
-                        pike13_visit = self.pike13_client.create_visit(
-                            person_id=int(student_id),
+                        print(f"🔄 Checking in {student_name} (ID: {student_id}) for event {self.selected_event_id}")
+                        
+                        # Use the new check-in method that finds attendee and updates status
+                        result = self.pike13_client.checkin_person_for_event(
                             event_occurrence_id=int(self.selected_event_id),
-                            state='completed',  # Mark as completed/attended
-                            notify_client=False  # Don't send email notification
+                            person_id=int(student_id)
                         )
                         
-                        if pike13_visit and 'id' in pike13_visit:
-                            pike13_visit_id = pike13_visit['id']
-                            print(f"✓ Pike13 visit created successfully! Visit ID: {pike13_visit_id}")
+                        if result:
+                            pike13_visit_id = result.get('id')
+                            print(f"✓ Pike13 check-in successful! Attendee ID: {pike13_visit_id}")
                             
-                            # 4. Update local record with Pike13 visit ID
-                            # Check if database has method to update visit with Pike13 ID
+                            # Update local record with Pike13 visit ID
                             if hasattr(self.db, 'update_visit_with_pike13_id'):
                                 self.db.update_visit_with_pike13_id(visit_id_local, pike13_visit_id)
                             elif hasattr(self.db, 'update_checkin_with_visit_id'):
                                 self.db.update_checkin_with_visit_id(visit_id_local, pike13_visit_id)
                         else:
-                            print(f"⚠ Pike13 visit creation returned no ID")
+                            print(f"⚠ Person not scheduled for this event in Pike13")
                     
                     except Exception as pike13_error:
-                        print(f"⚠ Pike13 visit creation failed: {pike13_error}")
+                        print(f"⚠ Pike13 check-in failed: {pike13_error}")
                         print(f"  Local check-in saved, but not synced to Pike13")
-                elif self.pike13_client and not pike13_eligible:
-                    print(f"ℹ Skipping Pike13 visit creation - eligibility check failed")
                 else:
                     print(f"ℹ Pike13 client not available - local check-in only")
                 
                 
-                # 5. Show success message
+                # 3. Show success message
                 success_msg = f"✓ {student_name} checked in successfully!"
                 if pike13_visit_id:
                     success_msg += f"\n📊 Synced to Pike13 (Visit ID: {pike13_visit_id})"
-                elif pike13_eligible:
-                    success_msg += "\n⚠ Local only (Pike13 sync failed)"
-                elif eligibility_message:
-                    success_msg += f"\n{eligibility_message}"
                 else:
-                    success_msg += "\n⚠ Local only (Pike13 not available)"
+                    success_msg += "\n⚠ Local only (Pike13 sync issue)"
                 
                 self.status_label.config(
                     text=success_msg.split('\n')[0],
@@ -1024,10 +957,8 @@ class FaceCheckin:
                 msg_text += f"Local Visit ID: {visit_id_local}"
                 if pike13_visit_id:
                     msg_text += f"\n✓ Pike13 Visit ID: {pike13_visit_id}"
-                elif eligibility_message:
-                    msg_text += f"\n{eligibility_message}"
                 else:
-                    msg_text += "\n⚠ Pike13 sync: Failed"
+                    msg_text += "\n⚠ Pike13 sync: Not synced"
                 
                 messagebox.showinfo(
                     "Check-in Successful",

@@ -12,6 +12,7 @@ import numpy as np
 import pickle
 import sys
 import os
+import zlib
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
@@ -24,11 +25,22 @@ class Database:
     def __init__(self):
         """Initialize MySQL database connection pool"""
         try:
+            # Increase max_allowed_packet for large face encoding data
+            config = DB_CONFIG.copy()
+            
             self.pool = mysql.connector.pooling.MySQLConnectionPool(
                 pool_name="face_rec_pike_pool",
                 pool_size=5,
-                **DB_CONFIG
+                **config
             )
+            
+            # Set max_allowed_packet for all connections
+            conn = self.pool.get_connection()
+            cursor = conn.cursor()
+            cursor.execute("SET GLOBAL max_allowed_packet=67108864")  # 64MB
+            cursor.close()
+            conn.close()
+            
             print("✓ MySQL connection pool created successfully")
             self.ensure_tables_exist()
         except Error as e:
@@ -66,7 +78,7 @@ class Database:
     
     # ==================== CLIENT/STUDENT MANAGEMENT ====================
     
-    def sync_client_from_pike13(self, pike13_id, name, email=None, phone=None):
+    def sync_client_from_pike13(self, pike13_id, name, email=None):
         """
         Sync client from Pike13 to local database
         
@@ -74,7 +86,6 @@ class Database:
             pike13_id: Client ID from Pike13
             name: Client name
             email: Client email
-            phone: Client phone
         
         Returns:
             True if successful
@@ -86,15 +97,14 @@ class Database:
             cursor = conn.cursor()
             
             query = """
-                INSERT INTO clients (pike13_id, name, email, phone) 
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO clients (pike13_id, name, email) 
+                VALUES (%s, %s, %s)
                 ON DUPLICATE KEY UPDATE 
                 name = VALUES(name), 
                 email = VALUES(email), 
-                phone = VALUES(phone),
                 updated_at = CURRENT_TIMESTAMP
             """
-            cursor.execute(query, (pike13_id, name, email, phone))
+            cursor.execute(query, (pike13_id, name, email))
             conn.commit()
             return True
             
@@ -180,8 +190,11 @@ class Database:
             # Ensure client exists
             self.sync_client_from_pike13(pike13_id, name)
             
-            # Convert numpy array/image to binary
-            encoding_binary = pickle.dumps(face_encoding_or_image)
+            # Convert numpy array/image to binary and compress
+            encoding_pickled = pickle.dumps(face_encoding_or_image)
+            encoding_binary = zlib.compress(encoding_pickled, level=9)  # Maximum compression
+            
+            print(f"   Encoding size: {len(encoding_pickled)} bytes (compressed to {len(encoding_binary)} bytes)")
             
             query = """
                 INSERT INTO face_encodings (pike13_id, face_encoding) 
@@ -222,8 +235,13 @@ class Database:
             result = cursor.fetchone()
             
             if result and result['face_encoding']:
-                # Convert binary back to numpy array
-                result['encoding_array'] = pickle.loads(result['face_encoding'])
+                # Decompress and convert binary back to numpy array
+                try:
+                    decompressed = zlib.decompress(result['face_encoding'])
+                    result['encoding_array'] = pickle.loads(decompressed)
+                except zlib.error:
+                    # Fallback for old uncompressed data
+                    result['encoding_array'] = pickle.loads(result['face_encoding'])
                 result['face_image'] = result['encoding_array']  # Backwards compatibility
                 del result['face_encoding']  # Remove binary data from result
                 
@@ -262,7 +280,14 @@ class Database:
             encodings = {}
             for row in results:
                 if row['face_encoding']:
-                    encoding_data = pickle.loads(row['face_encoding'])
+                    # Decompress and unpickle encoding data
+                    try:
+                        decompressed = zlib.decompress(row['face_encoding'])
+                        encoding_data = pickle.loads(decompressed)
+                    except zlib.error:
+                        # Fallback for old uncompressed data
+                        encoding_data = pickle.loads(row['face_encoding'])
+                    
                     encodings[str(row['pike13_id'])] = {
                         'id': row['pike13_id'],  # For backwards compatibility
                         'pike13_id': row['pike13_id'],

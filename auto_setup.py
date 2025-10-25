@@ -70,7 +70,6 @@ def create_tables():
                 pike13_id INT PRIMARY KEY,
                 name VARCHAR(255) NOT NULL,
                 email VARCHAR(255),
-                phone VARCHAR(20),
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 INDEX idx_name (name),
@@ -206,18 +205,16 @@ def sync_clients_from_pike13(pike13_client):
             pike13_id = person.get('id')
             name = person.get('name', 'Unknown')
             email = person.get('email', '')
-            phone = person.get('phone', '')
             
             # Use INSERT ... ON DUPLICATE KEY UPDATE to handle both insert and update
             cursor.execute("""
-                INSERT INTO clients (pike13_id, name, email, phone, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, NOW(), NOW())
+                INSERT INTO clients (pike13_id, name, email, created_at, updated_at)
+                VALUES (%s, %s, %s, NOW(), NOW())
                 ON DUPLICATE KEY UPDATE
                     name = VALUES(name),
                     email = VALUES(email),
-                    phone = VALUES(phone),
                     updated_at = NOW()
-            """, (pike13_id, name, email, phone))
+            """, (pike13_id, name, email))
             
             # Check if it was an insert or update
             if cursor.rowcount == 1:

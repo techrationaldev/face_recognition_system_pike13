@@ -309,15 +309,13 @@ class FaceRegistration:
                 pike13_id = person.get('id')
                 name = person.get('name', 'Unknown')
                 email = person.get('email')
-                phone = person.get('phone')
                 
                 if pike13_id and name:
                     # Sync to database
-                    self.db.sync_client_from_pike13(pike13_id, name, email, phone)
+                    self.db.sync_client_from_pike13(pike13_id, name, email)
                     self.clients[pike13_id] = {
                         'name': name,
-                        'email': email or '',
-                        'phone': phone or ''
+                        'email': email or ''
                     }
                     count += 1
             
@@ -387,13 +385,11 @@ class FaceRegistration:
         
         client_info = self.clients.get(self.selected_client_id, {})
         email = client_info.get('email', 'N/A')
-        phone = client_info.get('phone', 'N/A')
         
         info_text = f"Selected Client:\n"
         info_text += f"Name: {self.selected_client_name}\n"
         info_text += f"Pike13 ID: {self.selected_client_id}\n"
         info_text += f"Email: {email}\n"
-        info_text += f"Phone: {phone}\n"
         
         if is_registered:
             info_text += "\n⚠ Already Registered!"

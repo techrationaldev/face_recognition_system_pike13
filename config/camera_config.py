@@ -15,7 +15,7 @@ CAMERA_TYPE = 'auto'  # Recommended: tries USB first, then IP webcam
 USB_CAMERA_INDEX = 0  # 0 for built-in, 1 for external USB camera
 
 # IP Webcam Configuration
-IP_WEBCAM_URL = "http://192.168.1.108:8080/video"  # Change to your phone's IP
+IP_WEBCAM_URL = "http://192.168.1.120:8080/video"  # Change to your phone's IP
 
 # ============================================================================
 # CAMERA SOURCE (Auto-selected based on CAMERA_TYPE)

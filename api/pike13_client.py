@@ -240,6 +240,93 @@ class Pike13Client:
         response = self._make_request('GET', f'/event_occurrences/{event_occurrence_id}/visits')
         return response.get('visits', [])
     
+    # ==================== BOOKINGS / LEASES & CHECK-IN FLOW ====================
+
+    def get_bookings(self, params: Dict = None) -> List[Dict]:
+        """
+        Get bookings using query params (person_id, event_occurrence_id, etc.)
+        """
+        response = self._make_request('GET', '/bookings', params=params or {})
+        return response.get('bookings', [])
+
+    def create_booking(self, leases: List[Dict], allow_overbook: bool = True) -> Optional[Dict]:
+        """
+        Create a booking with one or more leases. Each lease should include
+        at minimum an 'event_occurrence_id' and a person object: { 'id': person_id }
+        Example payload:
+            { 'booking': { 'leases': [{ 'event_occurrence_id': 123, 'person': {'id': 456} }] } }
+        """
+        payload = {
+            'booking': {
+                'leases': leases,
+                'allow_overbook': allow_overbook
+            }
+        }
+        response = self._make_request('POST', '/bookings', json=payload)
+        # API may return 'bookings' or a single booking; try both
+        if isinstance(response, dict):
+            if 'bookings' in response and response['bookings']:
+                return response['bookings'][0]
+            if 'booking' in response:
+                return response['booking']
+        return None
+
+    def get_booking_leases(self, booking_id: int) -> List[Dict]:
+        """
+        Get leases for a booking
+        """
+        response = self._make_request('GET', f'/bookings/{booking_id}/leases')
+        return response.get('leases', [])
+
+    def checkin_person_for_event(self, event_occurrence_id: int, person_id: int) -> Optional[Dict]:
+        """
+        Robust check-in flow:
+        1. Try to find an existing visit for the person for that event and complete it
+        2. Fallback: create a booking with a lease for the event+person
+        
+        Returns the updated visit/booking dict or None on failure.
+        """
+        # 1) Try existing visits for the person for this event
+        try:
+            visits = self.get_visits_for_person(person_id, event_occurrence_id=event_occurrence_id)
+            if visits:
+                for v in visits:
+                    vid = v.get('id')
+                    state = v.get('state', 'unknown')
+                    # Only complete if not already completed
+                    if state != 'completed':
+                        try:
+                            print(f"✓ Completing existing visit (ID: {vid}, state: {state}) for person {person_id}")
+                            completed = self.complete_visit(vid)
+                            return completed
+                        except Exception as e:
+                            print(f"⚠ Failed to complete visit {vid}: {e}")
+                            continue
+                    else:
+                        print(f"✓ Visit {vid} already completed for person {person_id}")
+                        return v
+        except Exception as e:
+            print(f"⚠ Error checking visits: {e}")
+            pass
+
+        # 2) Fallback: create booking with a lease
+        try:
+            print(f"🔄 Creating booking+lease for person {person_id} on event {event_occurrence_id}")
+            lease = {
+                'event_occurrence_id': event_occurrence_id,
+                'person': {'id': person_id}
+            }
+            booking = self.create_booking([lease], allow_overbook=True)
+            if booking:
+                print(f"✓ Booking created (ID: {booking.get('id')}) for person {person_id}")
+                return booking
+        except Exception as e:
+            print(f"⚠ Pike13 booking creation failed: {e}")
+            raise
+
+        print(f"⚠ Unable to check in person {person_id} for event {event_occurrence_id}")
+        return None
+    
     def get_visit_summary(self, person_id: int) -> Dict:
         """
         Get attendance summary for a person
@@ -270,7 +357,11 @@ class Pike13Client:
         Returns:
             Updated visit object
         """
-        payload = {'state_event': state_event}
+        payload = {
+            'visit': {
+                'state_event': state_event
+            }
+        }
         response = self._make_request('PUT', f'/visits/{visit_id}', json=payload)
         visits = response.get('visits', [])
         return visits[0] if visits else None

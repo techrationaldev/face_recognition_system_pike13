@@ -100,7 +100,7 @@ class FaceRegistration:
         search_label.pack(side=tk.LEFT, padx=5)
         
         self.search_var = tk.StringVar()
-        self.search_var.trace('w', self.filter_students)
+        self.search_var.trace_add('write', lambda *args: self.filter_students())
         
         search_entry = tk.Entry(
             search_frame,
